@@ -101,6 +101,30 @@ def broker(monkeypatch):
     return state
 
 
+@pytest.fixture
+def new_client(monkeypatch):
+    """Create a logged-in local Flask client for Action Center route tests."""
+    from flask import Flask
+
+    import extensions
+    import utils.session as session_utils
+    from blueprints.orders import orders_bp
+
+    monkeypatch.setattr(extensions.socketio, "emit", lambda *a, **k: None)
+    monkeypatch.setattr(session_utils, "is_session_valid", lambda: True)
+    app = Flask(__name__)
+    app.secret_key = "test"
+    app.register_blueprint(orders_bp)
+
+    def make():
+        client = app.test_client()
+        with client.session_transaction() as sess:
+            sess["user"] = USER
+        return client
+
+    return make
+
+
 def _approved(api_type="placeorder"):
     order_id = action_center_db.create_pending_order(
         USER, api_type, {"symbol": "SBIN", "exchange": "NSE", "action": "BUY", "quantity": 1}
@@ -321,9 +345,7 @@ def test_nested_multiorder_unanswered_child_keeps_known_order_ids(broker, monkey
     assert len(attempts) == 1
 
 
-def test_the_single_approval_route_reports_an_unanswered_write_as_a_warning(
-    broker, new_client
-):
+def test_the_single_approval_route_reports_an_unanswered_write_as_a_warning(broker, new_client):
     attempts = []
 
     def unanswered(kind, data):
