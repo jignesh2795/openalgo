@@ -353,7 +353,12 @@ def test_the_single_approval_route_reports_an_unanswered_write_as_a_warning(brok
         return False, {"status": "error", "message": UNANSWERED_ORDER_MESSAGE}, 502
 
     broker.answer = unanswered
-    order_id = _approved()
+    order_id = action_center_db.create_pending_order(
+        USER,
+        "placeorder",
+        {"symbol": "SBIN", "exchange": "NSE", "action": "BUY", "quantity": 1},
+    )
+    assert order_id
     client = new_client()
 
     response = client.post(f"/action-center/approve/{order_id}")
