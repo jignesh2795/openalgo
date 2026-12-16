@@ -29,6 +29,7 @@ import database.auth_db as auth_db
 import restx_api  # noqa: F401
 import services.pending_order_execution_service as execution_service
 from utils.broker_backpressure import BrokerBusyError
+from utils.httpx_client import UNANSWERED_ORDER_MESSAGE
 
 USER = "gthread-review-action-center-user"
 
@@ -249,6 +250,126 @@ def test_a_broker_throttle_that_may_have_been_sent_stays_rejected(broker):
 
     row = _row(order_id)
     assert row.status == "approved" and row.broker_status == "rejected"
+
+
+def test_an_unanswered_single_order_stays_submitting_and_cannot_be_resent(broker):
+    attempts = []
+
+    def unanswered(kind, data):
+        attempts.append((kind, data))
+        return False, {"status": "error", "message": UNANSWERED_ORDER_MESSAGE}, 502
+
+    broker.answer = unanswered
+    order_id = _approved()
+
+    ok, body, code = execution_service.execute_approved_order(order_id)
+
+    assert not ok and code == 502
+    assert body["message"] == UNANSWERED_ORDER_MESSAGE
+    row = _row(order_id)
+    assert row.status == "approved"
+    assert row.broker_status == action_center_db.SUBMITTING
+    assert row.broker_order_id is None
+
+    again = execution_service.execute_approved_order(order_id)
+
+    assert not again[0] and again[2] == execution_service.ALREADY_SUBMITTING_STATUS
+    assert len(attempts) == 1
+
+
+def test_nested_multiorder_unanswered_child_keeps_known_order_ids(broker, monkeypatch):
+    import services.options_multiorder_service as multiorder_service
+
+    attempts = []
+
+    def unanswered_child(**kwargs):
+        attempts.append(kwargs)
+        return (
+            True,
+            {
+                "status": "success",
+                "results": [
+                    {
+                        "status": "success",
+                        "split_results": [
+                            {"status": "success", "orderid": "KNOWN-ORDER-1"},
+                            {"status": "error", "message": UNANSWERED_ORDER_MESSAGE},
+                        ],
+                    }
+                ],
+            },
+            200,
+        )
+
+    monkeypatch.setattr(multiorder_service, "place_options_multiorder", unanswered_child)
+    order_id = _approved("optionsmultiorder")
+
+    ok, body, code = execution_service.execute_approved_order(order_id)
+
+    assert not ok and code == 502
+    assert body["message"] == UNANSWERED_ORDER_MESSAGE
+    assert body["broker_order_id"] == "KNOWN-ORDER-1"
+    assert body["broker_order_ids"] == ["KNOWN-ORDER-1"]
+    row = _row(order_id)
+    assert row.status == "approved"
+    assert row.broker_status == action_center_db.SUBMITTING
+    assert row.broker_order_id == "KNOWN-ORDER-1"
+
+    again = execution_service.execute_approved_order(order_id)
+
+    assert not again[0] and again[2] == execution_service.ALREADY_SUBMITTING_STATUS
+    assert len(attempts) == 1
+
+
+def test_the_single_approval_route_reports_an_unanswered_write_as_a_warning(
+    broker, new_client
+):
+    attempts = []
+
+    def unanswered(kind, data):
+        attempts.append((kind, data))
+        return False, {"status": "error", "message": UNANSWERED_ORDER_MESSAGE}, 502
+
+    broker.answer = unanswered
+    order_id = _approved()
+    client = new_client()
+
+    response = client.post(f"/action-center/approve/{order_id}")
+
+    assert response.status_code == 200
+    assert response.get_json() == {
+        "status": "warning",
+        "message": UNANSWERED_ORDER_MESSAGE,
+        "broker_order_id": None,
+    }
+    assert _row(order_id).broker_status == action_center_db.SUBMITTING
+    assert len(attempts) == 1
+
+
+def test_approve_all_reports_unanswered_outcomes_separately(broker, new_client):
+    def unanswered(kind, data):
+        return False, {"status": "error", "message": UNANSWERED_ORDER_MESSAGE}, 502
+
+    broker.answer = unanswered
+    order_id = action_center_db.create_pending_order(
+        USER,
+        "placeorder",
+        {"symbol": "SBIN", "exchange": "NSE", "action": "BUY", "quantity": 1},
+    )
+    assert order_id
+    client = new_client()
+
+    response = client.post("/action-center/approve-all")
+
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["status"] == "warning"
+    assert body["unknown_outcomes"] == [{"order_id": order_id, "broker_order_id": None}]
+    assert body["failed_executions"] == []
+    assert (
+        action_center_db.get_pending_order_by_id(order_id).broker_status
+        == action_center_db.SUBMITTING
+    )
 
 
 def test_a_refused_basket_is_not_offered_back(broker, monkeypatch):

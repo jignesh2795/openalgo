@@ -8,6 +8,15 @@ fix, live in [docs/releases](releases/).
 
 ## [2.0.4.3] - not yet released
 
+### Action Center: preserve unanswered broker writes
+
+- **An order with no broker answer stays unconfirmed.** When a broker write may
+  have been sent but its response is lost, Action Center keeps the existing
+  sending/unconfirmed state instead of recording a definite rejection. Known
+  child order IDs are retained for partial multi-order results. The approval
+  response asks the trader to check the broker order book, refreshes the page,
+  and prevents another submission while the outcome is unclear.
+
 ### Agent: Antigravity as an engine
 
 - **Google Antigravity answers chats.** Install Google's Antigravity CLI

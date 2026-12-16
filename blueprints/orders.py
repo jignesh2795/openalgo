@@ -14,6 +14,7 @@ from services.place_smart_order_service import place_smart_order
 from services.positionbook_service import get_positionbook
 from services.tradebook_service import get_tradebook
 from utils import runtime
+from utils.httpx_client import UNANSWERED_ORDER_MESSAGE
 from utils.latency_monitor import track_latency
 from utils.logging import get_logger
 from utils.session import check_session_validity
@@ -1083,6 +1084,17 @@ def approve_pending_order_route(order_id):
                     or response_data.get("trigger_id"),
                 }
             )
+        elif response_data.get("message") == UNANSWERED_ORDER_MESSAGE:
+            # The write may have reached the broker. This is a reconciliation
+            # warning, not a definite execution failure; refresh the existing
+            # Status unclear row instead of inviting another submission.
+            return jsonify(
+                {
+                    "status": "warning",
+                    "message": UNANSWERED_ORDER_MESSAGE,
+                    "broker_order_id": response_data.get("broker_order_id"),
+                }
+            ), 200
         else:
             return jsonify(
                 {
@@ -1189,6 +1201,7 @@ def approve_all_pending_orders():
     # Orders another screen approved, rejected or sent first. Not failures:
     # nothing was sent for them by this request, which is what must happen.
     already_handled = []
+    unknown_outcomes = []
 
     # Approve and execute each order
     for order in pending_orders:
@@ -1207,6 +1220,13 @@ def approve_all_pending_orders():
 
         if exec_success:
             executed_count += 1
+        elif response_data.get("message") == UNANSWERED_ORDER_MESSAGE:
+            unknown_outcomes.append(
+                {
+                    "order_id": order.id,
+                    "broker_order_id": response_data.get("broker_order_id"),
+                }
+            )
         elif gthread and status_code == ALREADY_SUBMITTING_STATUS:
             already_handled.append(order.id)
         else:
@@ -1226,6 +1246,15 @@ def approve_all_pending_orders():
             "These orders were already approved or rejected from another screen, so "
             "none were sent again. Check the Action Center."
         )
+        status = "warning"
+    elif unknown_outcomes:
+        message = (
+            f"Approved {approved_count} orders. {executed_count} executed successfully; "
+            f"{len(unknown_outcomes)} need broker reconciliation. Check the broker order "
+            "book and do not submit them again while their status is unclear."
+        )
+        if failed_executions:
+            message += f" {len(failed_executions)} other executions failed."
         status = "warning"
     elif approved_count == executed_count:
         message = f"Successfully approved and executed all {approved_count} orders"
@@ -1253,6 +1282,7 @@ def approve_all_pending_orders():
         "approved_count": approved_count,
         "executed_count": executed_count,
         "failed_executions": failed_executions,
+        "unknown_outcomes": unknown_outcomes,
     }
     if gthread:
         result["already_handled"] = already_handled

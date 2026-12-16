@@ -13,6 +13,7 @@ from database.action_center_db import (
 )
 from database.auth_db import get_api_key_for_tradingview, get_auth_token
 from utils.broker_backpressure import BrokerBusyError, RefusalRecorder
+from utils.httpx_client import UNANSWERED_ORDER_MESSAGE
 from utils.logging import get_logger
 
 # Initialize logger
@@ -88,6 +89,30 @@ def _flatten_execution_results(results: Any) -> list[dict[str, Any]]:
             flattened.append(result)
 
     return flattened
+
+
+def _unanswered_order_ids(response_data: Any) -> list[str] | None:
+    """Known child IDs when a broker write was sent but not answered.
+
+    None means the response contains no unanswered-write marker. An empty list
+    means at least one write is unanswered but no successful child ID is known.
+    """
+    if not isinstance(response_data, dict):
+        return None
+
+    results = response_data.get("results")
+    leaves = _flatten_execution_results(results) if isinstance(results, list) else []
+    unanswered = response_data.get("message") == UNANSWERED_ORDER_MESSAGE or any(
+        result.get("message") == UNANSWERED_ORDER_MESSAGE for result in leaves
+    )
+    if not unanswered:
+        return None
+
+    return [
+        str(result["orderid"])
+        for result in leaves
+        if result.get("status") == "success" and result.get("orderid")
+    ]
 
 
 def _summarize_order_ids(order_ids: list[str]) -> str:
@@ -279,6 +304,31 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
                 logger.error(f"Unknown api_type: {api_type}")
                 update_broker_status(pending_order_id, None, "rejected")
                 return False, {"status": "error", "message": f"Unknown order type: {api_type}"}, 400
+
+            # An unanswered write may already exist at the broker. Keep the
+            # durable claim so neither this route nor a second approval can send
+            # it again. For a partially answered batch, retain every known ID.
+            unanswered_order_ids = _unanswered_order_ids(response_data)
+            if unanswered_order_ids is not None:
+                broker_order_id = (
+                    _summarize_order_ids(unanswered_order_ids)
+                    if unanswered_order_ids
+                    else response_data.get("orderid")
+                )
+                update_broker_status(pending_order_id, broker_order_id, SUBMITTING)
+                response_data = {
+                    **response_data,
+                    "status": "error",
+                    "message": UNANSWERED_ORDER_MESSAGE,
+                }
+                if unanswered_order_ids:
+                    response_data["broker_order_id"] = broker_order_id
+                    response_data["broker_order_ids"] = unanswered_order_ids
+                logger.warning(
+                    f"Pending order {pending_order_id} has an unanswered broker write; "
+                    "leaving it unconfirmed for reconciliation"
+                )
+                return False, response_data, 502
 
             # Update pending order with broker response
             if not success:

@@ -30,10 +30,6 @@ This file records unresolved implementation/documentation conflicts and delibera
    - `blueprints/broker_config.py:_mask` and `blueprints/broker_credentials.py:mask_secret` return up to six API-key/market-key prefix characters plus a fixed mask; secrets receive only the mask and raw lengths are omitted.
    - The current design reference records the observed response. Reconciling the stronger invariant requires a separate code decision.
 
-7. Action Center does not preserve every uncertain transport result as an unknown broker state.
-   - PlaceOrder reports a possibly sent, unanswered write with HTTP 502 and an order-book reconciliation message.
-   - `services/pending_order_execution_service.py:execute_approved_order` marks unsuccessful results `rejected` unless they follow the proven pre-send refusal path, and the approval route returns an execution-failed warning.
-   - Do not treat that stored rejection alone as proof the broker rejected the order, or infer automatic safe retry. A restart-left `submitting` row is separately protected against automatic resend.
 
 ## Deliberate Product Decisions
 
@@ -42,6 +38,8 @@ This file records unresolved implementation/documentation conflicts and delibera
 - Blueprint-route BDD coverage is representative. The complete 74-method RESTX inventory and all 39 broker plugins have explicit scenario-outline rows.
 
 ## Resolved During This Sweep
+
+- Action Center preserves unanswered broker writes as unconfirmed: it retains the durable `submitting` state, carries confirmed child order IDs from partial multi-order results, returns a reconciliation warning, and does not automatically submit the order again.
 
 - Added Action Center dispatch and broker-result tracking for `optionsmultiorder` and `placegttorder`; unsupported GTT brokers still fail through the service's HTTP 501 capability gate.
 - Added a complete RESTX method/path inventory in `docs/bdd/rest_api_inventory.feature`.
