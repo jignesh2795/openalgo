@@ -9,6 +9,7 @@ import database.auth_db as auth_db
 import services.order_router_service as order_router_service
 import services.pending_order_execution_service as execution_service
 from services.action_center_service import parse_pending_order
+from utils.httpx_client import UNANSWERED_ORDER_MESSAGE, watch_for_unanswered_writes
 
 
 def _configure_execution(monkeypatch, api_type, order_data, broker):
@@ -338,3 +339,93 @@ def test_action_center_parses_gtt_summary():
     assert parsed["action"] == "SELL"
     assert parsed["trigger_price"] == "95 / 110"
     assert parsed["product_type"] == "CNC"
+
+
+
+def test_place_order_unanswered_write_persists_unknown_outcome(monkeypatch):
+    updates = _configure_execution(
+        monkeypatch, "placeorder", {"symbol": "SBIN", "exchange": "NSE"}, "zerodha"
+    )
+    from services import place_order_service
+
+    def place_order_with_nested_watch(**kwargs):
+        with watch_for_unanswered_writes() as unanswered:
+            unanswered.append("POST broker.example")
+        return False, {"status": "error", "message": "adapter reported an error"}, 502
+
+    monkeypatch.setattr(place_order_service, "place_order", place_order_with_nested_watch)
+
+    success, response, status_code = execution_service.execute_approved_order(42)
+
+    assert success is False
+    assert status_code == 502
+    assert response == {"status": "error", "message": UNANSWERED_ORDER_MESSAGE}
+    assert updates == [(42, None, "unknown")]
+
+
+@pytest.mark.parametrize("status_code", [400, 403, 404, 501])
+def test_place_order_definite_refusal_remains_rejected(monkeypatch, status_code):
+    updates = _configure_execution(
+        monkeypatch, "placeorder", {"symbol": "SBIN", "exchange": "NSE"}, "zerodha"
+    )
+    from services import place_order_service
+
+    monkeypatch.setattr(
+        place_order_service,
+        "place_order",
+        lambda **kwargs: (
+            False,
+            {"status": "error", "message": "definite refusal"},
+            status_code,
+        ),
+    )
+
+    success, response, returned_status = execution_service.execute_approved_order(42)
+
+    assert success is False
+    assert returned_status == status_code
+    assert response["message"] == "definite refusal"
+    assert updates == [(42, None, "rejected")]
+
+
+def test_place_order_pre_send_pacer_refusal_still_returns_to_pending(monkeypatch):
+    updates = _configure_execution(
+        monkeypatch, "placeorder", {"symbol": "SBIN", "exchange": "NSE"}, "zerodha"
+    )
+    from services import place_order_service
+
+    class RefusedBeforeSend:
+        refused = True
+
+        def start(self):
+            return self
+
+        def stop(self):
+            return None
+
+    returned = []
+    monkeypatch.setattr(execution_service, "RefusalRecorder", RefusedBeforeSend)
+    monkeypatch.setattr(
+        execution_service,
+        "return_approved_order_to_pending",
+        lambda pending_order_id, broker_status: returned.append(
+            (pending_order_id, broker_status)
+        ) or True,
+    )
+    monkeypatch.setattr(
+        place_order_service,
+        "place_order",
+        lambda **kwargs: (
+            False,
+            {"status": "error", "message": "broker request queue is busy"},
+            429,
+        ),
+    )
+
+    success, response, status_code = execution_service.execute_approved_order(42)
+
+    assert success is False
+    assert status_code == 429
+    assert response[execution_service.RETURNED_TO_PENDING] is True
+    assert returned == [(42, execution_service.SUBMITTING)]
+    assert updates == []
