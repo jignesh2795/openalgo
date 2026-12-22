@@ -5,7 +5,7 @@ import os
 from datetime import datetime
 
 import pytz
-from sqlalchemy import Column, DateTime, Index, Integer, String, Text, create_engine
+from sqlalchemy import Column, DateTime, Index, Integer, String, Text, create_engine, or_
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -382,6 +382,9 @@ def delete_pending_order(order_id, user_id):
     """
     Delete a non-pending order unless its broker outcome is still unresolved.
 
+    The DELETE is conditional in the database so a concurrent execution claim
+    cannot race a prior read and erase an order whose send is now in flight.
+
     Args:
         order_id: Order ID
         user_id: ID of the user who owns the order (for security)
@@ -390,31 +393,59 @@ def delete_pending_order(order_id, user_id):
         bool: True if successful, False otherwise
     """
     try:
-        pending_order = PendingOrder.query.filter_by(id=order_id, user_id=user_id).first()
+        deletable_broker_state = or_(
+            PendingOrder.broker_status.is_(None),
+            ~PendingOrder.broker_status.in_((SUBMITTING, UNKNOWN_OUTCOME)),
+        )
+        deleted = PendingOrder.query.filter(
+            PendingOrder.id == order_id,
+            PendingOrder.user_id == user_id,
+            PendingOrder.status != "pending",
+            deletable_broker_state,
+        ).delete(synchronize_session=False)
+        db_session.commit()
 
-        if pending_order:
-            if pending_order.status == "pending":
-                logger.warning(f"Cannot delete order {order_id}: still in pending status")
-                return False
-
-            if pending_order.broker_status in (SUBMITTING, UNKNOWN_OUTCOME):
-                logger.warning(
-                    f"Cannot delete order {order_id}: broker outcome is unresolved "
-                    f"({pending_order.broker_status})"
-                )
-                return False
-
-            db_session.delete(pending_order)
-            db_session.commit()
-
+        if deleted == 1:
             logger.info(f"Order deleted: ID={order_id}")
             return True
-        else:
-            logger.warning(f"Cannot delete order {order_id}: not found")
-            return False
+
+        logger.warning(
+            f"Cannot delete order {order_id}: not found, still pending, or broker outcome unresolved"
+        )
+        return False
 
     except Exception as e:
-        logger.exception(f"Error deleting order: {e}")
+        logger.exception(f"Error deleting order {order_id}: {e}")
+        db_session.rollback()
+        return False
+
+
+def mark_broker_outcome_unknown(pending_order_id):
+    """
+    Persist an unresolved broker write only while this execution still owns
+    the submitting claim. This compare-and-set must never overwrite a later
+    confirmed broker status.
+    """
+    try:
+        updated = PendingOrder.query.filter(
+            PendingOrder.id == pending_order_id,
+            PendingOrder.status == "approved",
+            PendingOrder.broker_status == SUBMITTING,
+        ).update(
+            {PendingOrder.broker_status: UNKNOWN_OUTCOME},
+            synchronize_session=False,
+        )
+        db_session.commit()
+        if updated == 1:
+            logger.warning(f"Broker outcome remains unknown for pending order {pending_order_id}")
+            return True
+        logger.warning(
+            f"Could not mark pending order {pending_order_id} unknown: "
+            "it is no longer in the submitting state"
+        )
+        return False
+    except Exception as e:
+        logger.exception(f"Error marking broker outcome unknown for {pending_order_id}: {e}")
         db_session.rollback()
         return False
 
