@@ -425,7 +425,15 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
             logger.warning(f"Pending order {pending_order_id} not sent, broker busy: {e}")
             if unanswered_writes:
                 mark_broker_outcome_unknown(pending_order_id)
-                return False, {"status": "error", "message": UNANSWERED_ORDER_MESSAGE}, 502
+                return (
+                    False,
+                    {
+                        "status": "error",
+                        "message": UNANSWERED_ORDER_MESSAGE,
+                        "broker_outcome_unknown": True,
+                    },
+                    502,
+                )
             offered_back = _refused_single_order(pending_order_id, api_type)
             if offered_back is not None:
                 return offered_back
@@ -436,7 +444,15 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
             logger.exception(f"Error executing order via service: {e}")
             if unanswered_writes:
                 mark_broker_outcome_unknown(pending_order_id)
-                return False, {"status": "error", "message": UNANSWERED_ORDER_MESSAGE}, 502
+                return (
+                    False,
+                    {
+                        "status": "error",
+                        "message": UNANSWERED_ORDER_MESSAGE,
+                        "broker_outcome_unknown": True,
+                    },
+                    502,
+                )
             update_broker_status(pending_order_id, None, "rejected")
             return False, {"status": "error", "message": f"Order execution failed: {str(e)}"}, 500
 
@@ -453,5 +469,13 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
             else:
                 update_broker_status(pending_order_id, None, "rejected")
         if unanswered_writes:
-            return False, {"status": "error", "message": UNANSWERED_ORDER_MESSAGE}, 502
+            return (
+                False,
+                {
+                    "status": "error",
+                    "message": UNANSWERED_ORDER_MESSAGE,
+                    "broker_outcome_unknown": True,
+                },
+                502,
+            )
         return False, {"status": "error", "message": f"Failed to execute order: {str(e)}"}, 500
