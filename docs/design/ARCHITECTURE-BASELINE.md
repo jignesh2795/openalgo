@@ -89,19 +89,31 @@ The diagram is a target responsibility flow, not a claim that every current rout
 
 ## 4. Identity model
 
-Every execution-affecting workflow must preserve the distinction between:
+### Current OpenAlgo identity model (observed)
 
-- **User identity:** authenticated OpenAlgo user.
-- **Account identity:** the account whose funds, positions and orders are affected.
+The reviewed implementation currently represents identity through existing OpenAlgo records rather than a separate generic account/connection registry:
+
+- **Local user and API key:** `database/user_db.py` owns the local user record. `database/auth_db.py::ApiKeys` binds one API-key record to a unique OpenAlgo `user_id`; API-key verification resolves that local user.
+- **Active broker session:** `database/auth_db.py::Auth` is keyed by the OpenAlgo user's `name` and stores the broker identifier, encrypted broker token, revocation state and optional `user_id` value returned by the broker. That optional field is the broker-side account/client identifier; it is not the OpenAlgo local user id.
+- **Coherent session read:** `database/auth_db.py::get_session_identity()` reads the token, broker and optional broker account/client id from the same `Auth` row. This prevents separate reads from pairing a token from one login with an account id from another login.
+- **Browser sessions:** `ActiveSession` records browser/device sessions independently from the broker's authenticated session.
+- **Broker application credentials:** `database/broker_keys_db.py::BrokerKey` stores one credential/configuration row per broker (`broker` is unique). `BrokerLoginState` records an in-progress broker login using nonce/state digests.
+
+The reviewed auth and broker-key schemas do **not** establish a separate durable `BrokerConnectionId` or a multi-connection account registry. The WebSocket adapter pool is a different, process-local mechanism keyed by broker and OpenAlgo user; it is not durable connection identity.
+
+### Target identity invariants
+
+Execution-affecting workflows should preserve these distinctions wherever the relevant value exists:
+
+- **Local user identity:** the authenticated OpenAlgo user resolved from the API key or browser session.
+- **Broker account identity:** the broker-reported account/client id, when the broker supplies it and the operation needs it.
 - **Broker identity:** the broker integration/provider family.
-- **Connection identity:** the specific configured broker session/credential connection.
-- **Market context:** exchange/segment/product context relevant to the instrument and operation.
+- **Connection identity:** a future stable identifier only if OpenAlgo needs to represent multiple independent broker sessions/connections for one local user or distinguish reconnect generations. Do not pretend this identifier already exists.
+- **Market context:** exchange, segment, product and instrument context relevant to validation and routing.
 - **Strategy identity:** optional strategy or automation source responsible for the request.
-- **Request/correlation identity:** stable identifier used to correlate API, approval, broker and reconciliation records where supported.
+- **Request/correlation identity:** a stable identifier where the current workflow supports one, used to correlate API, approval, broker and reconciliation records.
 
-Do not assume a broker name uniquely identifies an account or connection. Do not silently route an order to another account or connection when the requested identity cannot be resolved. A missing, conflicting or stale identity is a refusal/unknown condition according to the affected workflow—not permission to guess.
-
-**Adoption rule:** first inventory what current OpenAlgo database models, broker session handling and API authentication already represent. Prefer a compatible extension of established identities over inventing a parallel account registry.
+Do not assume a broker name uniquely identifies an account. Do not infer a missing broker account id or invent a connection identity. Use the coherent session read for workflows that need token, broker and broker account data together. Before adding a durable connection id, demonstrate the concrete multi-session, reconnect or routing requirement and plan compatibility for current single-session consumers.
 
 ## 5. Broker plugin boundary and capabilities
 
