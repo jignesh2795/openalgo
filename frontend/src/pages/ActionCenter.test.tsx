@@ -134,7 +134,7 @@ describe('Action Center: a send without a broker answer', () => {
         id: 11,
         symbol: 'SBIN',
         status: 'approved',
-        broker_status: 'unknown',
+        broker_status: 'outcome_unknown',
         approved_age_seconds: 3,
       },
     ])
