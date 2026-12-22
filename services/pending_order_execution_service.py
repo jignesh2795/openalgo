@@ -6,9 +6,9 @@ from typing import Any
 from database.action_center_db import (
     NO_ACTION,
     SUBMITTING,
-    UNKNOWN_OUTCOME,
     claim_pending_order_for_execution,
     get_pending_order_by_id,
+    mark_broker_outcome_unknown,
     return_approved_order_to_pending,
     update_broker_status,
 )
@@ -232,7 +232,7 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
                     )
 
                 if unanswered_writes:
-                    update_broker_status(pending_order_id, None, UNKNOWN_OUTCOME)
+                    mark_broker_outcome_unknown(pending_order_id)
                     logger.warning(
                         f"PlaceOrder outcome unresolved: pending_order_id={pending_order_id}; "
                         f"unanswered writes={len(unanswered_writes)}"
@@ -422,7 +422,7 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
             # later pre-send refusal in the same service call.
             logger.warning(f"Pending order {pending_order_id} not sent, broker busy: {e}")
             if unanswered_writes:
-                update_broker_status(pending_order_id, None, UNKNOWN_OUTCOME)
+                mark_broker_outcome_unknown(pending_order_id)
                 return False, {"status": "error", "message": UNANSWERED_ORDER_MESSAGE}, 502
             offered_back = _refused_single_order(pending_order_id, api_type)
             if offered_back is not None:
@@ -433,7 +433,7 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
         except Exception as e:
             logger.exception(f"Error executing order via service: {e}")
             if unanswered_writes:
-                update_broker_status(pending_order_id, None, UNKNOWN_OUTCOME)
+                mark_broker_outcome_unknown(pending_order_id)
                 return False, {"status": "error", "message": UNANSWERED_ORDER_MESSAGE}, 502
             update_broker_status(pending_order_id, None, "rejected")
             return False, {"status": "error", "message": f"Order execution failed: {str(e)}"}, 500
