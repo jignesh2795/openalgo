@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import database.action_center_db as action_center_db
 import database.auth_db as auth_db
 import services.order_router_service as order_router_service
 import services.pending_order_execution_service as execution_service
@@ -269,9 +270,17 @@ def test_only_pilot_brokers_ship_gtt_modules():
     # Angel, Fyers and Upstox joined the Dhan and Zerodha pilot in 6d7f2552.
     # The set is exhaustive on purpose: a broker gaining a gtt_api module by
     # accident should fail here rather than silently start routing GTTs.
-    # Rupeezy joined with its Vortex GTT API (single + OCO).
-    # Pocketful joined with its event GTT API (single only; OCO is refused).
-    assert brokers == {"angel", "dhan", "fyers", "pocketful", "rupeezy", "upstox", "zerodha"}
+    # Rupeezy, Pocketful and IndMoney have their own GTT adapters.
+    assert brokers == {
+        "angel",
+        "dhan",
+        "fyers",
+        "indmoney",
+        "pocketful",
+        "rupeezy",
+        "upstox",
+        "zerodha",
+    }
 
 
 def test_queue_order_remains_successful_when_notification_fails(monkeypatch):
@@ -369,7 +378,7 @@ def test_place_order_unanswered_write_persists_unknown_outcome(monkeypatch):
         "message": UNANSWERED_ORDER_MESSAGE,
         "broker_outcome_unknown": True,
     }
-    assert updates == [(42, None, "unknown")]
+    assert updates == [(42, None, action_center_db.UNKNOWN_OUTCOME)]
 
 
 @pytest.mark.parametrize("failure", ["broker_busy", "internal"])
@@ -398,7 +407,7 @@ def test_place_order_transport_evidence_survives_later_service_exception(monkeyp
         "message": UNANSWERED_ORDER_MESSAGE,
         "broker_outcome_unknown": True,
     }
-    assert updates == [(42, None, "outcome_unknown")]
+    assert updates == [(42, None, action_center_db.UNKNOWN_OUTCOME)]
 
 
 @pytest.mark.parametrize("status_code", [400, 403, 404, 501, 502])
