@@ -380,7 +380,7 @@ def return_approved_order_to_pending(order_id, broker_status=None):
 
 def delete_pending_order(order_id, user_id):
     """
-    Delete a pending order (only if not in pending status)
+    Delete a non-pending order unless its broker outcome is still unresolved.
 
     Args:
         order_id: Order ID
@@ -395,6 +395,13 @@ def delete_pending_order(order_id, user_id):
         if pending_order:
             if pending_order.status == "pending":
                 logger.warning(f"Cannot delete order {order_id}: still in pending status")
+                return False
+
+            if pending_order.broker_status in (SUBMITTING, UNKNOWN_OUTCOME):
+                logger.warning(
+                    f"Cannot delete order {order_id}: broker outcome is unresolved "
+                    f"({pending_order.broker_status})"
+                )
                 return False
 
             db_session.delete(pending_order)
