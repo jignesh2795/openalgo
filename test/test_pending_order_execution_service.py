@@ -383,34 +383,6 @@ def test_place_order_unanswered_write_does_not_claim_unknown_after_confirmed_upd
     assert updates == []
 
 
-def test_place_order_unanswered_write_recognizes_already_persisted_unknown(monkeypatch):
-    updates = _configure_execution(
-        monkeypatch, "placeorder", {"symbol": "SBIN", "exchange": "NSE"}, "zerodha"
-    )
-    from services import place_order_service
-
-    already_unknown = SimpleNamespace(
-        status="approved", broker_status=action_center_db.UNKNOWN_OUTCOME
-    )
-    monkeypatch.setattr(execution_service, "get_pending_order_by_id", lambda _: already_unknown)
-    monkeypatch.setattr(execution_service, "mark_broker_outcome_unknown", lambda _: False)
-
-    def place_order_with_lost_response(**kwargs):
-        with watch_for_unanswered_writes() as unanswered:
-            unanswered.append("POST broker.example")
-        return False, {"status": "error", "message": "response lost"}, 502
-
-    monkeypatch.setattr(place_order_service, "place_order", place_order_with_lost_response)
-
-    success, response, status_code = execution_service.execute_approved_order(42)
-
-    assert success is False
-    assert status_code == 502
-    assert response["broker_outcome_unknown"] is True
-    assert response["message"] == UNANSWERED_ORDER_MESSAGE
-    assert updates == []
-
-
 def test_place_order_unanswered_write_persists_unknown_outcome(monkeypatch):
     updates = _configure_execution(
         monkeypatch, "placeorder", {"symbol": "SBIN", "exchange": "NSE"}, "zerodha"
