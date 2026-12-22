@@ -51,6 +51,11 @@ def _configure_execution(monkeypatch, api_type, order_data, broker):
             (pending_order_id, broker_order_id, broker_status)
         ),
     )
+    monkeypatch.setattr(
+        execution_service,
+        "mark_broker_outcome_unknown",
+        lambda pending_order_id: updates.append((pending_order_id, None, "unknown")),
+    )
 
     class AuthQuery:
         def filter_by(self, **kwargs):
@@ -363,7 +368,7 @@ def test_place_order_unanswered_write_persists_unknown_outcome(monkeypatch):
     assert updates == [(42, None, "unknown")]
 
 
-@pytest.mark.parametrize("status_code", [400, 403, 404, 501])
+@pytest.mark.parametrize("status_code", [400, 403, 404, 501, 502])
 def test_place_order_definite_refusal_remains_rejected(monkeypatch, status_code):
     updates = _configure_execution(
         monkeypatch, "placeorder", {"symbol": "SBIN", "exchange": "NSE"}, "zerodha"
