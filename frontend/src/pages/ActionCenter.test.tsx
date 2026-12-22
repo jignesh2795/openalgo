@@ -152,6 +152,63 @@ describe('Action Center: a send without a broker answer', () => {
     expect(http.post).not.toHaveBeenCalled()
   })
 
+  it('switches to Approved after an unresolved approval response', async () => {
+    http.get.mockImplementation(async (url: string) => {
+      const approved = String(url).includes('status=approved')
+      return {
+        data: {
+          status: 'success',
+          data: {
+            orders: approved
+              ? [
+                  order({
+                    id: 12,
+                    symbol: 'SBIN',
+                    status: 'approved',
+                    broker_status: 'outcome_unknown',
+                  }),
+                ]
+              : [
+                  order({
+                    id: 12,
+                    symbol: 'SBIN',
+                    status: 'pending',
+                    broker_status: null,
+                  }),
+                ],
+            statistics: {
+              total_pending: approved ? 0 : 1,
+              total_approved: approved ? 1 : 0,
+              total_rejected: 0,
+              total_buy_orders: 1,
+              total_sell_orders: 0,
+            },
+          },
+        },
+      }
+    })
+    http.post.mockRejectedValueOnce({
+      response: {
+        status: 502,
+        data: {
+          status: 'warning',
+          message:
+            'The connection to the broker dropped after the order was sent, so it may have been placed.',
+          broker_outcome_unknown: true,
+        },
+      },
+    })
+
+    render(<ActionCenterPage />)
+    await screen.findByText('SBIN')
+    fireEvent.click(within(rowOf('SBIN')).getAllByRole('button')[1])
+
+    expect(await screen.findByText(NOTICE_TITLE)).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Approved/ })).toHaveAttribute('aria-selected', 'true')
+    expect(within(rowOf('SBIN')).getByText('Status unclear')).toBeInTheDocument()
+    expect(http.post).toHaveBeenCalledTimes(1)
+  })
+
   it('marks each overdue claimed order, and only those', async () => {
     respondWith([
       { id: 1, symbol: 'SBIN', status: 'approved', broker_status: 'submitting' },
