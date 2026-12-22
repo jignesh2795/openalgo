@@ -1,9 +1,9 @@
 # A0 — OpenAlgo Architecture Baseline Inventory
 
-**Repository:** `jignesh2795/openalgo`  
-**Branch under review:** `line/openalgo-gpl`  
-**Source snapshot:** `d4fb84b236e2f68784d5a45073f7c8261fa07bc2`  
-**Audit type:** Remote source and documentation inspection; read-only with respect to runtime code  
+**Repository:** `jignesh2795/openalgo`
+**Branch under review:** `line/openalgo-gpl`
+**Source snapshot:** `d4fb84b236e2f68784d5a45073f7c8261fa07bc2`
+**Audit type:** Remote source and documentation inspection; read-only with respect to runtime code
 **Disposition:** A0 architecture inventory documented; runtime behavior not modified
 
 ## 1. Scope and evidence boundary
