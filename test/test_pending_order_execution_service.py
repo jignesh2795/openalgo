@@ -372,6 +372,35 @@ def test_place_order_unanswered_write_persists_unknown_outcome(monkeypatch):
     assert updates == [(42, None, "unknown")]
 
 
+@pytest.mark.parametrize("failure", ["broker_busy", "internal"])
+def test_place_order_transport_evidence_survives_later_service_exception(monkeypatch, failure):
+    updates = _configure_execution(
+        monkeypatch, "placeorder", {"symbol": "SBIN", "exchange": "NSE"}, "zerodha"
+    )
+    from services import place_order_service
+    from utils.broker_backpressure import BrokerBusyError
+
+    def raise_after_unanswered_write(**kwargs):
+        with watch_for_unanswered_writes() as unanswered:
+            unanswered.append("POST broker.example")
+        if failure == "broker_busy":
+            raise BrokerBusyError("a subsequent broker operation was refused")
+        raise RuntimeError("failure after the broker write")
+
+    monkeypatch.setattr(place_order_service, "place_order", raise_after_unanswered_write)
+
+    success, response, status_code = execution_service.execute_approved_order(42)
+
+    assert success is False
+    assert status_code == 502
+    assert response == {
+        "status": "error",
+        "message": UNANSWERED_ORDER_MESSAGE,
+        "broker_outcome_unknown": True,
+    }
+    assert updates == [(42, None, "outcome_unknown")]
+
+
 @pytest.mark.parametrize("status_code", [400, 403, 404, 501, 502])
 def test_place_order_definite_refusal_remains_rejected(monkeypatch, status_code):
     updates = _configure_execution(
