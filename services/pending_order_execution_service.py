@@ -116,37 +116,36 @@ def _unknown_outcome_is_persisted(pending_order_id: int) -> bool:
         return False
 
 
-def _unanswered_write_result(pending_order_id: int) -> tuple[bool, dict[str, Any], int]:
+def _unanswered_write_result(
+    pending_order_id: int, response_data: Any = None
+) -> tuple[bool, dict[str, Any], int]:
     """Return an unresolved-write response consistent with persisted state."""
     persisted = _unknown_outcome_is_persisted(pending_order_id)
     logger.warning(
         f"PlaceOrder response lost: pending_order_id={pending_order_id}; "
         f"unknown outcome persisted={persisted}"
     )
+    response = dict(response_data) if isinstance(response_data, dict) else {}
     if persisted:
-        return (
-            False,
-            {
-                "status": "error",
-                "message": UNANSWERED_ORDER_MESSAGE,
-                "broker_outcome_unknown": True,
-            },
-            502,
+        response.update(
+            status="error",
+            message=UNANSWERED_ORDER_MESSAGE,
+            broker_outcome_unknown=True,
         )
+        return False, response, 502
 
-    return (
-        False,
-        {
-            "status": "error",
-            "message": (
-                "The PlaceOrder write may have reached your broker, but the Action Center "
-                "could not persist its unresolved state. Check the broker order book and "
-                "refresh the Action Center. Do not place the order again until its outcome "
-                "has been independently reconciled."
-            ),
-        },
-        502,
+    # A stale marker from a lower layer must not claim that persistence won.
+    response.pop("broker_outcome_unknown", None)
+    response.update(
+        status="error",
+        message=(
+            "The PlaceOrder write may have reached your broker, but the Action Center "
+            "could not persist its unresolved state. Check the broker order book and "
+            "refresh the Action Center. Do not place the order again until its outcome "
+            "has been independently reconciled."
+        ),
     )
+    return False, response, 502
 
 
 def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any], int]:
@@ -281,7 +280,7 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
                     )
 
                 if unanswered_writes:
-                    return _unanswered_write_result(pending_order_id)
+                    return _unanswered_write_result(pending_order_id, response_data)
 
             elif api_type == "smartorder":
                 from services.place_smart_order_service import place_smart_order
