@@ -102,25 +102,17 @@ def _summarize_order_ids(order_ids: list[str]) -> str:
 
 
 def _unknown_outcome_is_persisted(pending_order_id: int) -> bool:
-    """Persist the unknown state, or confirm that it was already persisted.
+    """Return whether this compare-and-set successfully persisted unknown state.
 
-    A failed compare-and-set can mean another path has already recorded a
-    confirmed broker status. Never advertise a durable unknown state unless a
-    fresh read confirms that exact state.
+    A failed compare-and-set may mean a concurrent path has already recorded
+    a confirmed broker status. Do not advertise a durable unknown state unless
+    this conditional update succeeds.
     """
-    if mark_broker_outcome_unknown(pending_order_id):
-        return True
-
     try:
-        current = get_pending_order_by_id(pending_order_id)
-        return bool(
-            current
-            and current.status == "approved"
-            and current.broker_status == UNKNOWN_OUTCOME
-        )
+        return bool(mark_broker_outcome_unknown(pending_order_id))
     except Exception:
         logger.exception(
-            f"Could not verify unresolved broker outcome for pending order {pending_order_id}"
+            f"Could not persist unresolved broker outcome for pending order {pending_order_id}"
         )
         return False
 
