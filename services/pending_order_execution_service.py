@@ -446,8 +446,10 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
         if claimed:
             # A recorded unanswered write is never a definite rejection. In
             # every other pre-dispatch failure, preserve the existing rejection.
-            final_status = UNKNOWN_OUTCOME if unanswered_writes else "rejected"
-            update_broker_status(pending_order_id, None, final_status)
+            if unanswered_writes:
+                mark_broker_outcome_unknown(pending_order_id)
+            else:
+                update_broker_status(pending_order_id, None, "rejected")
         if unanswered_writes:
             return False, {"status": "error", "message": UNANSWERED_ORDER_MESSAGE}, 502
         return False, {"status": "error", "message": f"Failed to execute order: {str(e)}"}, 500
