@@ -6,7 +6,6 @@ from typing import Any
 from database.action_center_db import (
     NO_ACTION,
     SUBMITTING,
-    UNKNOWN_OUTCOME,
     claim_pending_order_for_execution,
     get_pending_order_by_id,
     mark_broker_outcome_unknown,
