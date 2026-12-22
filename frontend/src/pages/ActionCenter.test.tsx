@@ -119,12 +119,31 @@ describe('Action Center: a send without a broker answer', () => {
     render(<ActionCenterPage />)
     await screen.findByText(NOTICE_TITLE)
 
-    // A pending order has approve and reject beside the details toggle. The
-    // claimed one has only the toggle and the delete of any approved row.
+    // A pending order has approve and reject beside the details toggle. A
+    // claimed row exposes only the toggle so an unresolved record cannot be cleared.
     expect(within(rowOf('INFY')).getAllByRole('button')).toHaveLength(3)
     const buttons = within(rowOf('SBIN')).getAllByRole('button')
-    expect(buttons).toHaveLength(2)
+    expect(buttons).toHaveLength(1)
     expect(buttons[0]).toHaveAccessibleName('Expand order details')
+    expect(http.post).not.toHaveBeenCalled()
+  })
+
+  it('shows a persisted unknown PlaceOrder outcome immediately and keeps it protected', async () => {
+    respondWith([
+      {
+        id: 11,
+        symbol: 'SBIN',
+        status: 'approved',
+        broker_status: 'unknown',
+        approved_age_seconds: 3,
+      },
+    ])
+    render(<ActionCenterPage />)
+
+    expect(await screen.findByText(NOTICE_TITLE)).toBeInTheDocument()
+    expect(within(rowOf('SBIN')).getByText('Status unclear')).toBeInTheDocument()
+    expect(within(rowOf('SBIN')).queryByText('Sending')).not.toBeInTheDocument()
+    expect(within(rowOf('SBIN')).getAllByRole('button')).toHaveLength(1)
     expect(http.post).not.toHaveBeenCalled()
   })
 
