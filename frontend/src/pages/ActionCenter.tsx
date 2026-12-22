@@ -302,8 +302,20 @@ export default function ActionCenterPage() {
         showToast.error(response.data.message || 'Failed to approve order', 'actionCenter')
       }
     } catch (error: unknown) {
-      const err = error as { response?: { data?: { message?: string } } }
-      showToast.error(err.response?.data?.message || 'Failed to approve order', 'actionCenter')
+      const err = error as {
+        response?: {
+          data?: { message?: string; broker_outcome_unknown?: boolean }
+        }
+      }
+      if (err.response?.data?.broker_outcome_unknown) {
+        setActiveFilter('approved')
+        showToast.warning(
+          err.response.data.message || 'The broker outcome is unresolved. Check the broker order book.',
+          'actionCenter'
+        )
+      } else {
+        showToast.error(err.response?.data?.message || 'Failed to approve order', 'actionCenter')
+      }
     } finally {
       setIsApproving(null)
     }
