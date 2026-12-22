@@ -54,7 +54,7 @@ def _configure_execution(monkeypatch, api_type, order_data, broker):
     monkeypatch.setattr(
         execution_service,
         "mark_broker_outcome_unknown",
-        lambda pending_order_id: updates.append((pending_order_id, None, "unknown")),
+        lambda pending_order_id: updates.append((pending_order_id, None, "outcome_unknown")),
     )
 
     class AuthQuery:
