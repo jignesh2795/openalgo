@@ -744,11 +744,22 @@ export default function ActionCenterPage() {
                               <AlertTriangle className="h-4 w-4" />
                               <AlertTitle>This order may still be sending</AlertTitle>
                               <AlertDescription>
-                                OpenAlgo has no broker answer recorded. A split or basket order can
-                                take longer than two minutes. Sending may still be in progress, or
-                                an interruption may have left its outcome unknown. Check your
-                                broker's order book and refresh this page. Do not place this order
-                                again while its status is unclear.
+                                {order.broker_status === BROKER_OUTCOME_UNKNOWN ? (
+                                  <>
+                                    OpenAlgo recorded that the PlaceOrder write may have reached
+                                    your broker, but no response was received. Check your broker's
+                                    order book and refresh this page. Do not place this order again
+                                    until you reconcile its status.
+                                  </>
+                                ) : (
+                                  <>
+                                    OpenAlgo has no broker answer recorded. A split or basket order
+                                    can take longer than two minutes. Sending may still be in
+                                    progress, or an interruption may have left its outcome unknown.
+                                    Check your broker's order book and refresh this page. Do not
+                                    place this order again while its status is unclear.
+                                  </>
+                                )}
                               </AlertDescription>
                             </Alert>
                           </TableCell>
