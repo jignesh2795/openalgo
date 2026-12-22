@@ -389,7 +389,9 @@ def test_place_order_unanswered_write_recognizes_already_persisted_unknown(monke
     )
     from services import place_order_service
 
-    already_unknown = SimpleNamespace(status="approved", broker_status=action_center_db.UNKNOWN_OUTCOME)
+    already_unknown = SimpleNamespace(
+        status="approved", broker_status=action_center_db.UNKNOWN_OUTCOME
+    )
     monkeypatch.setattr(execution_service, "get_pending_order_by_id", lambda _: already_unknown)
     monkeypatch.setattr(execution_service, "mark_broker_outcome_unknown", lambda _: False)
 
