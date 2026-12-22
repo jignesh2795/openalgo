@@ -276,6 +276,11 @@ def reject_pending_order(order_id, reason, rejected_by, user_id):
 #: offers no way to send it again (frontend/src/pages/ActionCenter.tsx).
 SUBMITTING = "submitting"
 
+#: broker_status after a PlaceOrder write may have reached the broker but no
+#: answer was received. It is terminal for automatic execution: never clear it
+#: or treat it as safe to retry without first reconciling the broker order book.
+UNKNOWN_OUTCOME = "unknown"
+
 #: broker_status of an approved smart order that needed no order, because the
 #: position already matched. Final, like any other broker status.
 NO_ACTION = "no_action"
