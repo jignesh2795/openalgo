@@ -97,6 +97,18 @@ def test_a_write_is_never_resent_and_is_recorded(network, client, method, error)
 
 
 @pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout])
+def test_nested_watch_propagates_unanswered_write_to_parent(network, client):
+    fake = network(httpx.ReadError)
+    with watch_for_unanswered_writes() as outer:
+        with watch_for_unanswered_writes() as inner:
+            with pytest.raises(httpx.ReadError):
+                client.post("https://broker.example/orders")
+
+    assert fake.sent == ["POST"], "the write must never be sent twice"
+    assert inner == ["POST broker.example"]
+    assert outer == inner
+
+
 def test_a_write_that_never_left_is_not_recorded(network, client, error):
     network(error)
     with watch_for_unanswered_writes() as unanswered:
