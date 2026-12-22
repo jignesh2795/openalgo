@@ -1056,6 +1056,21 @@ def approve_pending_order_route(order_id):
                 {"status": "error", "message": response_data.get("message")}
             ), ALREADY_SUBMITTING_STATUS
 
+        if not exec_success and response_data.get("broker_outcome_unknown"):
+            # Surface the unresolved outcome explicitly so the Action Center
+            # can open the Approved tab and show its persistent warning.
+            socketio.emit(
+                "pending_order_updated",
+                {"action": "outcome_unknown", "order_id": order_id, "user_id": login_username},
+            )
+            return jsonify(
+                {
+                    "status": "warning",
+                    "message": response_data.get("message"),
+                    "broker_outcome_unknown": True,
+                }
+            ), status_code
+
         if not exec_success and response_data.get(RETURNED_TO_PENDING):
             # Never sent, and back in the pending list to approve again. Not
             # "approved but failed": the page refreshes and shows it pending.
