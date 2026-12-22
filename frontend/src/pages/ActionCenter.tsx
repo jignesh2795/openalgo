@@ -82,6 +82,9 @@ interface PendingOrder {
  */
 const SENDING_NOT_CONFIRMED = 'submitting'
 
+/** A PlaceOrder write may have reached the broker, but no answer was received. */
+const BROKER_OUTCOME_UNKNOWN = 'unknown'
+
 /**
  * When to show a longer-wait notice. This is a prompt to investigate an order
  * without a broker answer, not a deadline after which sending must have stopped.
@@ -96,11 +99,16 @@ function sendStartedAt(order: PendingOrder, readAt: number): number | null {
 }
 
 function isClaimed(order: PendingOrder): boolean {
-  return order.status === 'approved' && order.broker_status === SENDING_NOT_CONFIRMED
+  return (
+    order.status === 'approved' &&
+    (order.broker_status === SENDING_NOT_CONFIRMED ||
+      order.broker_status === BROKER_OUTCOME_UNKNOWN)
+  )
 }
 
 /** An approved order in the initial sending window. */
 function isSending(order: PendingOrder, readAt: number, now: number): boolean {
+  if (order.broker_status !== SENDING_NOT_CONFIRMED) return false
   const started = sendStartedAt(order, readAt)
   return isClaimed(order) && started !== null && now - started < SEND_SETTLE_MS
 }
@@ -714,7 +722,7 @@ export default function ActionCenterPage() {
                                   )}
                                 </Button>
                               </>
-                            ) : (
+                            ) : !isClaimed(order) ? (
                               <Button
                                 size="sm"
                                 variant="ghost"
@@ -723,7 +731,7 @@ export default function ActionCenterPage() {
                               >
                                 <Trash2 className="h-4 w-4" />
                               </Button>
-                            )}
+                            ) : null}
                           </div>
                         </TableCell>
                       </TableRow>
