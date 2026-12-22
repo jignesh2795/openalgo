@@ -365,3 +365,51 @@ class TestApprovedAge:
         assert (
             parse_pending_order(get_pending_order_by_id(order_id))["approved_age_seconds"] is None
         )
+
+
+
+class TestUnresolvedBrokerOutcome:
+    def test_unknown_outcome_cannot_be_claimed_again_or_deleted(self):
+        order_id = create_pending_order(
+            "unknown_outcome_user",
+            "placeorder",
+            {"symbol": "SBIN", "action": "BUY"},
+        )
+        assert approve_pending_order(order_id, "unknown_outcome_user", "unknown_outcome_user")
+        assert action_center_db.claim_pending_order_for_execution(order_id) is True
+
+        assert action_center_db.mark_broker_outcome_unknown(order_id)
+        assert action_center_db.claim_pending_order_for_execution(order_id) is False
+        assert delete_pending_order(order_id, "unknown_outcome_user") is False
+
+        order = get_pending_order_by_id(order_id)
+        assert order is not None
+        assert order.status == "approved"
+        assert order.broker_status == action_center_db.UNKNOWN_OUTCOME
+
+    def test_in_flight_order_cannot_be_deleted(self):
+        order_id = create_pending_order(
+            "in_flight_user",
+            "placeorder",
+            {"symbol": "SBIN", "action": "BUY"},
+        )
+        assert approve_pending_order(order_id, "in_flight_user", "in_flight_user")
+
+        assert update_broker_status(order_id, None, action_center_db.SUBMITTING)
+        assert delete_pending_order(order_id, "in_flight_user") is False
+        assert get_pending_order_by_id(order_id) is not None
+
+
+    def test_unknown_transition_does_not_overwrite_confirmed_broker_status(self):
+        order_id = create_pending_order(
+            "confirmed_order_user",
+            "placeorder",
+            {"symbol": "SBIN", "action": "BUY"},
+        )
+        assert approve_pending_order(order_id, "confirmed_order_user", "confirmed_order_user")
+        assert update_broker_status(order_id, "BROKER-123", "open")
+
+        assert action_center_db.mark_broker_outcome_unknown(order_id) is False
+        order = get_pending_order_by_id(order_id)
+        assert order.broker_order_id == "BROKER-123"
+        assert order.broker_status == "open"

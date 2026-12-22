@@ -358,3 +358,44 @@ def test_outside_gthread_an_already_handled_order_fails_as_before(client, broker
     assert response.status_code == 400
     assert response.get_json() == {"status": "error", "message": "Failed to approve order"}
     assert broker == []
+
+
+
+def test_unresolved_approval_response_identifies_and_announces_unknown_outcome(
+    client, emitted, monkeypatch
+):
+    order_id = _pending()
+    message = (
+        "The connection to the broker dropped after the order was sent, "
+        "so it may have been placed. Check the order book before placing it again."
+    )
+
+    def unresolved(pending_order_id):
+        assert pending_order_id == order_id
+        assert action_center_db.claim_pending_order_for_execution(order_id) is True
+        assert action_center_db.mark_broker_outcome_unknown(order_id) is True
+        return (
+            False,
+            {
+                "status": "error",
+                "message": message,
+                "broker_outcome_unknown": True,
+            },
+            502,
+        )
+
+    monkeypatch.setattr(execution_service, "execute_approved_order", unresolved)
+    response = client.post(f"/action-center/approve/{order_id}")
+
+    assert response.status_code == 502
+    assert response.get_json() == {
+        "status": "warning",
+        "message": message,
+        "broker_outcome_unknown": True,
+    }
+    order = action_center_db.get_pending_order_by_id(order_id)
+    assert order.status == "approved"
+    assert order.broker_status == action_center_db.UNKNOWN_OUTCOME
+    updated = [args for args, _kwargs in emitted if args and args[0] == "pending_order_updated"]
+    assert len(updated) == 1
+    assert updated[0][1]["action"] == "outcome_unknown"

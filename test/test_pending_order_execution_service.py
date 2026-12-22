@@ -5,10 +5,12 @@ from types import SimpleNamespace
 
 import pytest
 
+import database.action_center_db as action_center_db
 import database.auth_db as auth_db
 import services.order_router_service as order_router_service
 import services.pending_order_execution_service as execution_service
 from services.action_center_service import parse_pending_order
+from utils.httpx_client import UNANSWERED_ORDER_MESSAGE, watch_for_unanswered_writes
 
 
 def _configure_execution(monkeypatch, api_type, order_data, broker):
@@ -50,6 +52,11 @@ def _configure_execution(monkeypatch, api_type, order_data, broker):
             (pending_order_id, broker_order_id, broker_status)
         ),
     )
+    def mark_unknown(pending_order_id):
+        updates.append((pending_order_id, None, action_center_db.UNKNOWN_OUTCOME))
+        return True
+
+    monkeypatch.setattr(execution_service, "mark_broker_outcome_unknown", mark_unknown)
 
     class AuthQuery:
         def filter_by(self, **kwargs):
@@ -263,9 +270,17 @@ def test_only_pilot_brokers_ship_gtt_modules():
     # Angel, Fyers and Upstox joined the Dhan and Zerodha pilot in 6d7f2552.
     # The set is exhaustive on purpose: a broker gaining a gtt_api module by
     # accident should fail here rather than silently start routing GTTs.
-    # Rupeezy joined with its Vortex GTT API (single + OCO).
-    # Pocketful joined with its event GTT API (single only; OCO is refused).
-    assert brokers == {"angel", "dhan", "fyers", "pocketful", "rupeezy", "upstox", "zerodha"}
+    # Rupeezy, Pocketful and IndMoney have their own GTT adapters.
+    assert brokers == {
+        "angel",
+        "dhan",
+        "fyers",
+        "indmoney",
+        "pocketful",
+        "rupeezy",
+        "upstox",
+        "zerodha",
+    }
 
 
 def test_queue_order_remains_successful_when_notification_fails(monkeypatch):
@@ -338,3 +353,164 @@ def test_action_center_parses_gtt_summary():
     assert parsed["action"] == "SELL"
     assert parsed["trigger_price"] == "95 / 110"
     assert parsed["product_type"] == "CNC"
+
+
+
+def test_place_order_unanswered_write_does_not_claim_unknown_after_confirmed_update(monkeypatch):
+    updates = _configure_execution(
+        monkeypatch, "placeorder", {"symbol": "SBIN", "exchange": "NSE"}, "zerodha"
+    )
+    from services import place_order_service
+
+    confirmed = SimpleNamespace(
+        status="approved",
+        order_data=json.dumps({"symbol": "SBIN", "exchange": "NSE"}),
+        api_type="placeorder",
+        user_id="test-user",
+        broker_status=None,
+        broker_order_id=None,
+    )
+    monkeypatch.setattr(execution_service, "get_pending_order_by_id", lambda _: confirmed)
+    monkeypatch.setattr(execution_service, "mark_broker_outcome_unknown", lambda _: False)
+
+    def place_order_with_lost_response(**kwargs):
+        with watch_for_unanswered_writes() as unanswered:
+            unanswered.append("POST broker.example")
+        # Simulate a concurrent authoritative status update after the claim.
+        confirmed.broker_order_id = "BROKER-123"
+        confirmed.broker_status = "open"
+        return False, {"status": "error", "message": "response lost"}, 502
+
+    monkeypatch.setattr(place_order_service, "place_order", place_order_with_lost_response)
+
+    success, response, status_code = execution_service.execute_approved_order(42)
+
+    assert success is False
+    assert status_code == 502
+    assert "broker_outcome_unknown" not in response
+    assert "could not persist its unresolved state" in response["message"]
+    assert confirmed.broker_order_id == "BROKER-123"
+    assert confirmed.broker_status == "open"
+    assert updates == []
+
+
+def test_place_order_unanswered_write_persists_unknown_outcome(monkeypatch):
+    updates = _configure_execution(
+        monkeypatch, "placeorder", {"symbol": "SBIN", "exchange": "NSE"}, "zerodha"
+    )
+    from services import place_order_service
+
+    def place_order_with_nested_watch(**kwargs):
+        with watch_for_unanswered_writes() as unanswered:
+            unanswered.append("POST broker.example")
+        return False, {"status": "error", "message": "adapter reported an error"}, 502
+
+    monkeypatch.setattr(place_order_service, "place_order", place_order_with_nested_watch)
+
+    success, response, status_code = execution_service.execute_approved_order(42)
+
+    assert success is False
+    assert status_code == 502
+    assert response == {
+        "status": "error",
+        "message": UNANSWERED_ORDER_MESSAGE,
+        "broker_outcome_unknown": True,
+    }
+    assert updates == [(42, None, action_center_db.UNKNOWN_OUTCOME)]
+
+
+@pytest.mark.parametrize("failure", ["broker_busy", "internal"])
+def test_place_order_transport_evidence_survives_later_service_exception(monkeypatch, failure):
+    updates = _configure_execution(
+        monkeypatch, "placeorder", {"symbol": "SBIN", "exchange": "NSE"}, "zerodha"
+    )
+    from services import place_order_service
+    from utils.broker_backpressure import BrokerBusyError
+
+    def raise_after_unanswered_write(**kwargs):
+        with watch_for_unanswered_writes() as unanswered:
+            unanswered.append("POST broker.example")
+        if failure == "broker_busy":
+            raise BrokerBusyError("a subsequent broker operation was refused")
+        raise RuntimeError("failure after the broker write")
+
+    monkeypatch.setattr(place_order_service, "place_order", raise_after_unanswered_write)
+
+    success, response, status_code = execution_service.execute_approved_order(42)
+
+    assert success is False
+    assert status_code == 502
+    assert response == {
+        "status": "error",
+        "message": UNANSWERED_ORDER_MESSAGE,
+        "broker_outcome_unknown": True,
+    }
+    assert updates == [(42, None, action_center_db.UNKNOWN_OUTCOME)]
+
+
+@pytest.mark.parametrize("status_code", [400, 403, 404, 501, 502])
+def test_place_order_definite_refusal_remains_rejected(monkeypatch, status_code):
+    updates = _configure_execution(
+        monkeypatch, "placeorder", {"symbol": "SBIN", "exchange": "NSE"}, "zerodha"
+    )
+    from services import place_order_service
+
+    monkeypatch.setattr(
+        place_order_service,
+        "place_order",
+        lambda **kwargs: (
+            False,
+            {"status": "error", "message": "definite refusal"},
+            status_code,
+        ),
+    )
+
+    success, response, returned_status = execution_service.execute_approved_order(42)
+
+    assert success is False
+    assert returned_status == status_code
+    assert response["message"] == "definite refusal"
+    assert updates == [(42, None, "rejected")]
+
+
+def test_place_order_pre_send_pacer_refusal_still_returns_to_pending(monkeypatch):
+    updates = _configure_execution(
+        monkeypatch, "placeorder", {"symbol": "SBIN", "exchange": "NSE"}, "zerodha"
+    )
+    from services import place_order_service
+
+    class RefusedBeforeSend:
+        refused = True
+
+        def start(self):
+            return self
+
+        def stop(self):
+            return None
+
+    returned = []
+    monkeypatch.setattr(execution_service, "RefusalRecorder", RefusedBeforeSend)
+    monkeypatch.setattr(
+        execution_service,
+        "return_approved_order_to_pending",
+        lambda pending_order_id, broker_status: returned.append(
+            (pending_order_id, broker_status)
+        ) or True,
+    )
+    monkeypatch.setattr(
+        place_order_service,
+        "place_order",
+        lambda **kwargs: (
+            False,
+            {"status": "error", "message": "broker request queue is busy"},
+            429,
+        ),
+    )
+
+    success, response, status_code = execution_service.execute_approved_order(42)
+
+    assert success is False
+    assert status_code == 429
+    assert response[execution_service.RETURNED_TO_PENDING] is True
+    assert returned == [(42, execution_service.SUBMITTING)]
+    assert updates == []

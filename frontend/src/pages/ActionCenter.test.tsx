@@ -119,13 +119,93 @@ describe('Action Center: a send without a broker answer', () => {
     render(<ActionCenterPage />)
     await screen.findByText(NOTICE_TITLE)
 
-    // A pending order has approve and reject beside the details toggle. The
-    // claimed one has only the toggle and the delete of any approved row.
+    // A pending order has approve and reject beside the details toggle. A
+    // claimed row exposes only the toggle so an unresolved record cannot be cleared.
     expect(within(rowOf('INFY')).getAllByRole('button')).toHaveLength(3)
     const buttons = within(rowOf('SBIN')).getAllByRole('button')
-    expect(buttons).toHaveLength(2)
+    expect(buttons).toHaveLength(1)
     expect(buttons[0]).toHaveAccessibleName('Expand order details')
     expect(http.post).not.toHaveBeenCalled()
+  })
+
+  it('shows the persisted unknown PlaceOrder outcome and keeps it protected', async () => {
+    respondWith([
+      {
+        id: 11,
+        symbol: 'SBIN',
+        status: 'approved',
+        broker_status: 'outcome_unknown',
+        approved_age_seconds: 3,
+      },
+    ])
+    render(<ActionCenterPage />)
+
+    expect(await screen.findByText(NOTICE_TITLE)).toBeInTheDocument()
+    expect(within(rowOf('SBIN')).getByText('Status unclear')).toBeInTheDocument()
+    expect(within(rowOf('SBIN')).queryByText('Sending')).not.toBeInTheDocument()
+    const notice = screen.getByText(NOTICE_TITLE).closest('[role="alert"]') as HTMLElement
+    expect(notice).toHaveTextContent(
+      'OpenAlgo recorded that the PlaceOrder write may have reached your broker'
+    )
+    expect(notice).not.toHaveTextContent('A split or basket order')
+    expect(within(rowOf('SBIN')).getAllByRole('button')).toHaveLength(1)
+    expect(http.post).not.toHaveBeenCalled()
+  })
+
+  it('switches to Approved after an unresolved approval response', async () => {
+    http.get.mockImplementation(async (url: string) => {
+      const approved = String(url).includes('status=approved')
+      return {
+        data: {
+          status: 'success',
+          data: {
+            orders: approved
+              ? [
+                  order({
+                    id: 12,
+                    symbol: 'SBIN',
+                    status: 'approved',
+                    broker_status: 'outcome_unknown',
+                  }),
+                ]
+              : [
+                  order({
+                    id: 12,
+                    symbol: 'SBIN',
+                    status: 'pending',
+                    broker_status: null,
+                  }),
+                ],
+            statistics: {
+              total_pending: approved ? 0 : 1,
+              total_approved: approved ? 1 : 0,
+              total_rejected: 0,
+              total_buy_orders: 1,
+              total_sell_orders: 0,
+            },
+          },
+        },
+      }
+    })
+    http.post.mockRejectedValueOnce({
+      response: {
+        status: 502,
+        data: {
+          status: 'warning',
+          message: 'The PlaceOrder outcome is unresolved. Check the broker order book.',
+          broker_outcome_unknown: true,
+        },
+      },
+    })
+
+    render(<ActionCenterPage />)
+    await screen.findByText('SBIN')
+    fireEvent.click(within(rowOf('SBIN')).getAllByRole('button')[1])
+
+    expect(await screen.findByText(NOTICE_TITLE)).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Approved/ })).toHaveAttribute('aria-selected', 'true')
+    expect(within(rowOf('SBIN')).getByText('Status unclear')).toBeInTheDocument()
+    expect(http.post).toHaveBeenCalledTimes(1)
   })
 
   it('marks each overdue claimed order, and only those', async () => {
@@ -198,7 +278,7 @@ describe('Action Center: an order that is still being sent', () => {
     localStorage.clear()
   })
 
-  it('shows a send still under way as sending, with no notice to check the order book', async () => {
+  it('shows a send still in progress without an order-book warning', async () => {
     // Approved three seconds ago and waiting on the broker: under gthread the
     // broker's rate limit can hold it for ten seconds before the call is made.
     respondWith([

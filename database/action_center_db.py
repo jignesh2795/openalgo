@@ -5,7 +5,7 @@ import os
 from datetime import datetime
 
 import pytz
-from sqlalchemy import Column, DateTime, Index, Integer, String, Text, create_engine
+from sqlalchemy import Column, DateTime, Index, Integer, String, Text, create_engine, or_
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -276,6 +276,11 @@ def reject_pending_order(order_id, reason, rejected_by, user_id):
 #: offers no way to send it again (frontend/src/pages/ActionCenter.tsx).
 SUBMITTING = "submitting"
 
+#: broker_status after a PlaceOrder write may have reached the broker but no
+#: answer was received. It is terminal for automatic execution: never clear it
+#: or treat it as safe to retry without first reconciling the broker order book.
+UNKNOWN_OUTCOME = "outcome_unknown"
+
 #: broker_status of an approved smart order that needed no order, because the
 #: position already matched. Final, like any other broker status.
 NO_ACTION = "no_action"
@@ -375,7 +380,10 @@ def return_approved_order_to_pending(order_id, broker_status=None):
 
 def delete_pending_order(order_id, user_id):
     """
-    Delete a pending order (only if not in pending status)
+    Delete a non-pending order unless its broker outcome is still unresolved.
+
+    The DELETE is conditional in the database so a concurrent execution claim
+    cannot race a prior read and erase an order whose send is now in flight.
 
     Args:
         order_id: Order ID
@@ -385,24 +393,59 @@ def delete_pending_order(order_id, user_id):
         bool: True if successful, False otherwise
     """
     try:
-        pending_order = PendingOrder.query.filter_by(id=order_id, user_id=user_id).first()
+        deletable_broker_state = or_(
+            PendingOrder.broker_status.is_(None),
+            ~PendingOrder.broker_status.in_((SUBMITTING, UNKNOWN_OUTCOME)),
+        )
+        deleted = PendingOrder.query.filter(
+            PendingOrder.id == order_id,
+            PendingOrder.user_id == user_id,
+            PendingOrder.status != "pending",
+            deletable_broker_state,
+        ).delete(synchronize_session=False)
+        db_session.commit()
 
-        if pending_order:
-            if pending_order.status == "pending":
-                logger.warning(f"Cannot delete order {order_id}: still in pending status")
-                return False
-
-            db_session.delete(pending_order)
-            db_session.commit()
-
+        if deleted == 1:
             logger.info(f"Order deleted: ID={order_id}")
             return True
-        else:
-            logger.warning(f"Cannot delete order {order_id}: not found")
-            return False
+
+        logger.warning(
+            f"Cannot delete order {order_id}: not found, still pending, or broker outcome unresolved"
+        )
+        return False
 
     except Exception as e:
-        logger.exception(f"Error deleting order: {e}")
+        logger.exception(f"Error deleting order {order_id}: {e}")
+        db_session.rollback()
+        return False
+
+
+def mark_broker_outcome_unknown(pending_order_id):
+    """
+    Persist an unresolved broker write only while this execution still owns
+    the submitting claim. This compare-and-set must never overwrite a later
+    confirmed broker status.
+    """
+    try:
+        updated = PendingOrder.query.filter(
+            PendingOrder.id == pending_order_id,
+            PendingOrder.status == "approved",
+            PendingOrder.broker_status == SUBMITTING,
+        ).update(
+            {PendingOrder.broker_status: UNKNOWN_OUTCOME},
+            synchronize_session=False,
+        )
+        db_session.commit()
+        if updated == 1:
+            logger.warning(f"Broker outcome remains unknown for pending order {pending_order_id}")
+            return True
+        logger.warning(
+            f"Could not mark pending order {pending_order_id} unknown: "
+            "it is no longer in the submitting state"
+        )
+        return False
+    except Exception as e:
+        logger.exception(f"Error marking broker outcome unknown for {pending_order_id}: {e}")
         db_session.rollback()
         return False
 

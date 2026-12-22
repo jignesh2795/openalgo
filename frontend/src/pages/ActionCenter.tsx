@@ -82,6 +82,9 @@ interface PendingOrder {
  */
 const SENDING_NOT_CONFIRMED = 'submitting'
 
+/** A PlaceOrder write may have reached the broker, but no answer was received. */
+const BROKER_OUTCOME_UNKNOWN = 'outcome_unknown'
+
 /**
  * When to show a longer-wait notice. This is a prompt to investigate an order
  * without a broker answer, not a deadline after which sending must have stopped.
@@ -96,11 +99,16 @@ function sendStartedAt(order: PendingOrder, readAt: number): number | null {
 }
 
 function isClaimed(order: PendingOrder): boolean {
-  return order.status === 'approved' && order.broker_status === SENDING_NOT_CONFIRMED
+  return (
+    order.status === 'approved' &&
+    (order.broker_status === SENDING_NOT_CONFIRMED ||
+      order.broker_status === BROKER_OUTCOME_UNKNOWN)
+  )
 }
 
 /** An approved order in the initial sending window. */
 function isSending(order: PendingOrder, readAt: number, now: number): boolean {
+  if (order.broker_status !== SENDING_NOT_CONFIRMED) return false
   const started = sendStartedAt(order, readAt)
   return isClaimed(order) && started !== null && now - started < SEND_SETTLE_MS
 }
@@ -294,8 +302,21 @@ export default function ActionCenterPage() {
         showToast.error(response.data.message || 'Failed to approve order', 'actionCenter')
       }
     } catch (error: unknown) {
-      const err = error as { response?: { data?: { message?: string } } }
-      showToast.error(err.response?.data?.message || 'Failed to approve order', 'actionCenter')
+      const err = error as {
+        response?: {
+          data?: { message?: string; broker_outcome_unknown?: boolean }
+        }
+      }
+      if (err.response?.data?.broker_outcome_unknown) {
+        setActiveFilter('approved')
+        showToast.warning(
+          err.response?.data?.message ||
+            'The broker outcome is unresolved. Check the broker order book.',
+          'actionCenter'
+        )
+      } else {
+        showToast.error(err.response?.data?.message || 'Failed to approve order', 'actionCenter')
+      }
     } finally {
       setIsApproving(null)
     }
@@ -714,7 +735,7 @@ export default function ActionCenterPage() {
                                   )}
                                 </Button>
                               </>
-                            ) : (
+                            ) : !isClaimed(order) ? (
                               <Button
                                 size="sm"
                                 variant="ghost"
@@ -723,7 +744,7 @@ export default function ActionCenterPage() {
                               >
                                 <Trash2 className="h-4 w-4" />
                               </Button>
-                            )}
+                            ) : null}
                           </div>
                         </TableCell>
                       </TableRow>
@@ -736,11 +757,23 @@ export default function ActionCenterPage() {
                               <AlertTriangle className="h-4 w-4" />
                               <AlertTitle>This order may still be sending</AlertTitle>
                               <AlertDescription>
-                                OpenAlgo has no broker answer recorded. A split or basket order can
-                                take longer than two minutes. Sending may still be in progress, or
-                                an interruption may have left its outcome unknown. Check your
-                                broker's order book and refresh this page. Do not place this order
-                                again while its status is unclear.
+                                {order.broker_status === BROKER_OUTCOME_UNKNOWN ? (
+                                  <>
+                                    OpenAlgo recorded that the PlaceOrder write may have reached
+                                    your broker, but no response was received. Check your broker's
+                                    order book. Refreshing this page reloads the saved warning; it
+                                    does not resolve the status. Do not place this order again until
+                                    its broker outcome has been independently reconciled.
+                                  </>
+                                ) : (
+                                  <>
+                                    OpenAlgo has no broker answer recorded. A split or basket order
+                                    can take longer than two minutes. Sending may still be in
+                                    progress, or an interruption may have left its outcome unknown.
+                                    Check your broker's order book and refresh this page. Do not
+                                    place this order again while its status is unclear.
+                                  </>
+                                )}
                               </AlertDescription>
                             </Alert>
                           </TableCell>
