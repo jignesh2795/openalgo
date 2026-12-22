@@ -376,6 +376,7 @@ class TestUnresolvedBrokerOutcome:
             {"symbol": "SBIN", "action": "BUY"},
         )
         assert approve_pending_order(order_id, "unknown_outcome_user", "unknown_outcome_user")
+        assert action_center_db.claim_pending_order_for_execution(order_id) is True
 
         assert action_center_db.mark_broker_outcome_unknown(order_id)
         assert action_center_db.claim_pending_order_for_execution(order_id) is False
