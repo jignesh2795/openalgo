@@ -96,7 +96,6 @@ def test_a_write_is_never_resent_and_is_recorded(network, client, method, error)
     assert unanswered == [f"{method} broker.example"]
 
 
-@pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout])
 def test_nested_watch_propagates_unanswered_write_to_parent(network, client):
     fake = network(httpx.ReadError)
     with watch_for_unanswered_writes() as outer:
@@ -109,6 +108,7 @@ def test_nested_watch_propagates_unanswered_write_to_parent(network, client):
     assert outer == inner
 
 
+@pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout])
 def test_a_write_that_never_left_is_not_recorded(network, client, error):
     network(error)
     with watch_for_unanswered_writes() as unanswered:
