@@ -362,7 +362,14 @@ def test_place_order_unanswered_write_does_not_claim_unknown_after_confirmed_upd
     )
     from services import place_order_service
 
-    confirmed = SimpleNamespace(status="approved", broker_status=None, broker_order_id=None)
+    confirmed = SimpleNamespace(
+        status="approved",
+        order_data=json.dumps({"symbol": "SBIN", "exchange": "NSE"}),
+        api_type="placeorder",
+        user_id="test-user",
+        broker_status=None,
+        broker_order_id=None,
+    )
     monkeypatch.setattr(execution_service, "get_pending_order_by_id", lambda _: confirmed)
     monkeypatch.setattr(execution_service, "mark_broker_outcome_unknown", lambda _: False)
 
