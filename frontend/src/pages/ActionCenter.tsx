@@ -310,7 +310,8 @@ export default function ActionCenterPage() {
       if (err.response?.data?.broker_outcome_unknown) {
         setActiveFilter('approved')
         showToast.warning(
-          err.response?.data?.message || 'The broker outcome is unresolved. Check the broker order book.',
+          err.response?.data?.message ||
+            'The broker outcome is unresolved. Check the broker order book.',
           'actionCenter'
         )
       } else {
