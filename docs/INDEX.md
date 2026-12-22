@@ -66,6 +66,7 @@ need → drill into the specific file. Don't load everything at once.
 |---|---|
 | First-time contributor setup (devsprint prep) | [devsprint/README.md](devsprint/README.md) |
 | System design (frontend, backend, DB, UI) | [design/README.md](design/README.md) |
+| Product-line target architecture and adoption roadmap | [design/ARCHITECTURE-BASELINE.md](design/ARCHITECTURE-BASELINE.md) |
 | Maintaining this fork and incorporating official upstream changes | [UPSTREAM_INTEGRATION.md](UPSTREAM_INTEGRATION.md) |
 | Visual design: the standard every screen is measured against, the design as it is today, and the gap page by page | [DESIGN.md](../DESIGN.md) · [design/current-design.md](design/current-design.md) · [design/ui-audit.md](design/ui-audit.md) |
 | Product requirements — Flow, Python strategies, Strategy module & RMS, Sandbox, Historify, MCP, event bus, websocket proxy | [prd/README.md](prd/README.md) · [prd/PRD.md](prd/PRD.md) |
