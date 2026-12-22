@@ -7,6 +7,7 @@ The current plugin inventory contains 39 broker directories with `plugin.json`. 
 ## Architecture Baseline
 
 - [Product-Line Architecture Baseline](./ARCHITECTURE-BASELINE.md) describes the proposed target architecture and phased adoption plan.
+- [A0 Baseline Inventory](./A0-BASELINE-INVENTORY.md) maps that target to the inspected implementation, records known gaps and prioritizes follow-up work.
 - The subsystem pages below describe the observed implementation. The baseline is not evidence that its target states are already implemented.
 
 ## Documentation Policy
