@@ -362,13 +362,16 @@ def test_place_order_unanswered_write_does_not_claim_unknown_after_confirmed_upd
     )
     from services import place_order_service
 
-    confirmed = SimpleNamespace(status="approved", broker_status="open")
+    confirmed = SimpleNamespace(status="approved", broker_status=None, broker_order_id=None)
     monkeypatch.setattr(execution_service, "get_pending_order_by_id", lambda _: confirmed)
     monkeypatch.setattr(execution_service, "mark_broker_outcome_unknown", lambda _: False)
 
     def place_order_with_lost_response(**kwargs):
         with watch_for_unanswered_writes() as unanswered:
             unanswered.append("POST broker.example")
+        # Simulate a concurrent authoritative status update after the claim.
+        confirmed.broker_order_id = "BROKER-123"
+        confirmed.broker_status = "open"
         return False, {"status": "error", "message": "response lost"}, 502
 
     monkeypatch.setattr(place_order_service, "place_order", place_order_with_lost_response)
@@ -379,6 +382,7 @@ def test_place_order_unanswered_write_does_not_claim_unknown_after_confirmed_upd
     assert status_code == 502
     assert "broker_outcome_unknown" not in response
     assert "could not persist its unresolved state" in response["message"]
+    assert confirmed.broker_order_id == "BROKER-123"
     assert confirmed.broker_status == "open"
     assert updates == []
 
