@@ -4,6 +4,11 @@ This directory describes the implemented architecture of the current OpenAlgo so
 
 The current plugin inventory contains 39 broker directories with `plugin.json`. Broker capabilities are metadata-driven; a plugin's presence does not imply every optional broker operation is supported.
 
+## Architecture Baseline
+
+- [Product-Line Architecture Baseline](./ARCHITECTURE-BASELINE.md) describes the proposed target architecture and phased adoption plan.
+- The subsystem pages below describe the observed implementation. The baseline is not evidence that its target states are already implemented.
+
 ## Documentation Policy
 
 - Code and registered routes are authoritative when a design document conflicts with an example.
