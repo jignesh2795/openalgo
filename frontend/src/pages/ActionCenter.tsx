@@ -83,7 +83,7 @@ interface PendingOrder {
 const SENDING_NOT_CONFIRMED = 'submitting'
 
 /** A PlaceOrder write may have reached the broker, but no answer was received. */
-const BROKER_OUTCOME_UNKNOWN = 'unknown'
+const BROKER_OUTCOME_UNKNOWN = 'outcome_unknown'
 
 /**
  * When to show a longer-wait notice. This is a prompt to investigate an order
