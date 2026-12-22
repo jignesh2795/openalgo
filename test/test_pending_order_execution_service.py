@@ -364,7 +364,11 @@ def test_place_order_unanswered_write_persists_unknown_outcome(monkeypatch):
 
     assert success is False
     assert status_code == 502
-    assert response == {"status": "error", "message": UNANSWERED_ORDER_MESSAGE}
+    assert response == {
+        "status": "error",
+        "message": UNANSWERED_ORDER_MESSAGE,
+        "broker_outcome_unknown": True,
+    }
     assert updates == [(42, None, "unknown")]
 
 
