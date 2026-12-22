@@ -241,7 +241,9 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
                         dict(response_data) if isinstance(response_data, dict) else {}
                     )
                     unresolved_response.update(
-                        status="error", message=UNANSWERED_ORDER_MESSAGE
+                        status="error",
+                        message=UNANSWERED_ORDER_MESSAGE,
+                        broker_outcome_unknown=True,
                     )
                     return False, unresolved_response, 502
 
