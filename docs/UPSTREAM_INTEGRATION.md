@@ -16,8 +16,8 @@ A local checkout should normally use `origin` for this fork and `upstream` for t
 
 | Branch | Role | Policy |
 |---|---|---|
-| `main` | Upstream mirror | Keep aligned with official `marketcalls/openalgo:main` or an intentionally selected upstream revision. Do not add product-specific commits here. Retain it as the default branch so the fork remains easy to compare with upstream. |
-| `line/openalgo-gpl` | Long-lived product line | The only canonical branch for this fork's product-specific work and accepted upstream integrations. Feature and sync pull requests target this branch. |
+| `main` | Upstream mirror | Keep aligned with official `marketcalls/openalgo:main` or an intentionally selected upstream revision. Do not add product-specific commits here. It is not the product-development default. |
+| `line/openalgo-gpl` | Long-lived product line and repository default | The canonical branch for product-specific work and accepted upstream integrations. Set this as the GitHub default branch; feature and sync pull requests target this branch. |
 | `sync/openalgo-<tag>-YYYYMMDD` | Temporary upstream integration | Created from `line/openalgo-gpl`; integrates one pinned upstream release tag. If no suitable release tag exists, use `sync/openalgo-<short-sha>-YYYYMMDD`. |
 | `feature/<name>` | New capability | Created from the current product line and merged back through review. |
 | `bugfix/<name>` | Defect correction | A narrowly scoped fix with a regression test. |
