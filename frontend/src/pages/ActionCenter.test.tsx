@@ -128,7 +128,7 @@ describe('Action Center: a send without a broker answer', () => {
     expect(http.post).not.toHaveBeenCalled()
   })
 
-  it('shows a persisted unknown PlaceOrder outcome immediately and keeps it protected', async () => {
+  it('shows the persisted unknown PlaceOrder outcome and keeps it protected', async () => {
     respondWith([
       {
         id: 11,
@@ -192,8 +192,7 @@ describe('Action Center: a send without a broker answer', () => {
         status: 502,
         data: {
           status: 'warning',
-          message:
-            'The connection to the broker dropped after the order was sent, so it may have been placed.',
+          message: 'The PlaceOrder outcome is unresolved. Check the broker order book.',
           broker_outcome_unknown: true,
         },
       },
