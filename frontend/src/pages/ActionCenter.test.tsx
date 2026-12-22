@@ -143,6 +143,11 @@ describe('Action Center: a send without a broker answer', () => {
     expect(await screen.findByText(NOTICE_TITLE)).toBeInTheDocument()
     expect(within(rowOf('SBIN')).getByText('Status unclear')).toBeInTheDocument()
     expect(within(rowOf('SBIN')).queryByText('Sending')).not.toBeInTheDocument()
+    const notice = screen.getByText(NOTICE_TITLE).closest('[role="alert"]') as HTMLElement
+    expect(notice).toHaveTextContent(
+      'OpenAlgo recorded that the PlaceOrder write may have reached your broker'
+    )
+    expect(notice).not.toHaveTextContent('A split or basket order')
     expect(within(rowOf('SBIN')).getAllByRole('button')).toHaveLength(1)
     expect(http.post).not.toHaveBeenCalled()
   })
