@@ -278,7 +278,7 @@ describe('Action Center: an order that is still being sent', () => {
     localStorage.clear()
   })
 
-  it('shows a send still under way as sending, with no notice to check the order book', async () => {
+  it('shows a send still in progress without an order-book warning', async () => {
     // Approved three seconds ago and waiting on the broker: under gthread the
     // broker's rate limit can hold it for ten seconds before the call is made.
     respondWith([
