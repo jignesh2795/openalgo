@@ -6,6 +6,7 @@ from typing import Any
 from database.action_center_db import (
     NO_ACTION,
     SUBMITTING,
+    UNKNOWN_OUTCOME,
     claim_pending_order_for_execution,
     get_pending_order_by_id,
     return_approved_order_to_pending,
@@ -13,6 +14,7 @@ from database.action_center_db import (
 )
 from database.auth_db import get_api_key_for_tradingview, get_auth_token
 from utils.broker_backpressure import BrokerBusyError, RefusalRecorder
+from utils.httpx_client import UNANSWERED_ORDER_MESSAGE, watch_for_unanswered_writes
 from utils.logging import get_logger
 
 # Initialize logger
@@ -112,6 +114,10 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
         - HTTP status code (int)
     """
     claimed = False
+    # Transport evidence is populated by the PlaceOrder watch, including
+    # nested service watches. It is the only basis for recording an unknown
+    # broker outcome; HTTP status codes and response text are not sufficient.
+    unanswered_writes: list[str] = []
     try:
         # Get the pending order
         pending_order = get_pending_order_by_id(pending_order_id)
@@ -213,9 +219,31 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
             if api_type == "placeorder":
                 from services.place_order_service import place_order
 
-                success, response_data, status_code = place_order(
-                    order_data=order_data, api_key=api_key, auth_token=auth_token, broker=broker
-                )
+                # The PlaceOrder service has its own transport watch so that
+                # ordinary API callers receive an explanatory error. Nesting
+                # this watch lets Action Center retain the underlying evidence
+                # without inferring uncertainty from HTTP 502 or message text.
+                with watch_for_unanswered_writes() as unanswered_writes:
+                    success, response_data, status_code = place_order(
+                        order_data=order_data,
+                        api_key=api_key,
+                        auth_token=auth_token,
+                        broker=broker,
+                    )
+
+                if unanswered_writes:
+                    update_broker_status(pending_order_id, None, UNKNOWN_OUTCOME)
+                    logger.warning(
+                        f"PlaceOrder outcome unresolved: pending_order_id={pending_order_id}; "
+                        f"unanswered writes={len(unanswered_writes)}"
+                    )
+                    unresolved_response = (
+                        dict(response_data) if isinstance(response_data, dict) else {}
+                    )
+                    unresolved_response.update(
+                        status="error", message=UNANSWERED_ORDER_MESSAGE
+                    )
+                    return False, unresolved_response, 502
 
             elif api_type == "smartorder":
                 from services.place_smart_order_service import place_smart_order
@@ -389,8 +417,13 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
 
         except BrokerBusyError as e:
             # Refused before it was sent: the broker's request queue was too
-            # long to wait in (only under the gthread worker).
+            # long to wait in (only under the gthread worker). If transport
+            # evidence already exists, uncertainty takes precedence over a
+            # later pre-send refusal in the same service call.
             logger.warning(f"Pending order {pending_order_id} not sent, broker busy: {e}")
+            if unanswered_writes:
+                update_broker_status(pending_order_id, None, UNKNOWN_OUTCOME)
+                return False, {"status": "error", "message": UNANSWERED_ORDER_MESSAGE}, 502
             offered_back = _refused_single_order(pending_order_id, api_type)
             if offered_back is not None:
                 return offered_back
@@ -399,6 +432,9 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
 
         except Exception as e:
             logger.exception(f"Error executing order via service: {e}")
+            if unanswered_writes:
+                update_broker_status(pending_order_id, None, UNKNOWN_OUTCOME)
+                return False, {"status": "error", "message": UNANSWERED_ORDER_MESSAGE}, 502
             update_broker_status(pending_order_id, None, "rejected")
             return False, {"status": "error", "message": f"Order execution failed: {str(e)}"}, 500
 
@@ -408,8 +444,10 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
     except Exception as e:
         logger.exception(f"Error in execute_approved_order: {e}")
         if claimed:
-            # Failed after the claim and before any order was sent (reading
-            # the order or its credentials): the row must not be left reading
-            # as on its way to the broker.
-            update_broker_status(pending_order_id, None, "rejected")
+            # A recorded unanswered write is never a definite rejection. In
+            # every other pre-dispatch failure, preserve the existing rejection.
+            final_status = UNKNOWN_OUTCOME if unanswered_writes else "rejected"
+            update_broker_status(pending_order_id, None, final_status)
+        if unanswered_writes:
+            return False, {"status": "error", "message": UNANSWERED_ORDER_MESSAGE}, 502
         return False, {"status": "error", "message": f"Failed to execute order: {str(e)}"}, 500
