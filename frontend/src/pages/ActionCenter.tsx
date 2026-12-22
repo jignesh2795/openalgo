@@ -748,8 +748,9 @@ export default function ActionCenterPage() {
                                   <>
                                     OpenAlgo recorded that the PlaceOrder write may have reached
                                     your broker, but no response was received. Check your broker's
-                                    order book and refresh this page. Do not place this order again
-                                    until you reconcile its status.
+                                    order book. Refreshing this page reloads the saved warning; it
+                                    does not resolve the status. Do not place this order again until
+                                    its broker outcome has been independently reconciled.
                                   </>
                                 ) : (
                                   <>
